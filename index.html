@@ -4455,5 +4455,48 @@ prevSquash=U.squashT;blast.visible=Ke&&!vt&&burstLife>0;
 if(blast.visible){let q=burstLife/.235;blast.scale.setScalar(1.25+(1-q*q)*(U.atkPerfect?3.65:2.65));blast.material.opacity=q;burstLife-=_t}
 i.render(h,d)}let gc=new Xx,fl=new So(new fe(0,1,0),0);function wu(U,We){let Ke=i.domElement.getBoundingClientRect(),Qt=new Wt((U-Ke.left)/Ke.width*2-1,-((We-Ke.top)/Ke.height)*2+1);gc.setFromCamera(Qt,d);let _t=new fe;return gc.ray.intersectPlane(fl,_t)?{x:_t.x,z:_t.z}:null}function yc(U,We,Ke){let Qt=i.domElement.getBoundingClientRect(),_t=null,Tn=Math.max(56,Qt.width*0.09);for(let Sn of Ke.players){if(Ee.set(Sn.pos.x,Sn.pos.y+1,Sn.pos.z).project(d),Ee.z>1)continue;let hn=Qt.left+(Ee.x+1)/2*Qt.width,Zi=Qt.top+(1-Ee.y)/2*Qt.height,wn=Math.hypot(hn-U,Zi-We);if(wn<Tn)Tn=wn,_t=`${Sn.team}${Sn.slot}`}return _t}return{sync:mc,groundPoint:wu,pickPlayer:yc,get ballOff(){return Ot},get ballScreen(){return pt},dispose(){zoomArea.removeEventListener("wheel",zoomWheel);badge.remove();i.dispose(),e.removeChild(i.domElement)}}}var hp=li(rp(),1),IA=document.querySelector("[data-generated-space-root]");if(!IA)throw Error("missing generated space root element");kA.createRoot(IA).render(hp.jsxDEV(zA.StrictMode,{children:hp.jsxDEV(Vb,{client:TT,children:hp.jsxDEV("div",{className:"hatch-space-root","data-hatch-space-root":!0,children:hp.jsxDEV(NA,{},void 0,!1,void 0,this)},void 0,!1,void 0,this)},void 0,!1,void 0,this)},void 0,!1,void 0,this));
 </script>
+
+<div id="room-code-panel" style="position:fixed;top:12px;right:12px;z-index:99999;display:flex;gap:6px;align-items:center;background:rgba(15,23,42,.88);color:#fff;padding:8px 10px;border-radius:12px;font:600 13px system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.35)">
+  <label for="room-code-input">방 코드</label>
+  <input id="room-code-input" maxlength="24" placeholder="예: ABCD" autocomplete="off" style="width:92px;padding:6px 8px;border:0;border-radius:8px;outline:none;text-transform:uppercase">
+  <button id="room-code-join" type="button" style="padding:6px 10px;border:0;border-radius:8px;background:#22c55e;color:#fff;font-weight:700;cursor:pointer">입장</button>
+  <span id="room-code-status" style="min-width:74px;color:#cbd5e1">연결 안 됨</span>
+</div>
+<script>
+(function(){
+  var input=document.getElementById('room-code-input');
+  var btn=document.getElementById('room-code-join');
+  var status=document.getElementById('room-code-status');
+  var ws=null;
+  window.__volleyRoom={ws:null,code:null,side:null,send:function(data){if(ws&&ws.readyState===1)ws.send(typeof data==='string'?data:JSON.stringify(data));}};
+  function setStatus(t,c){status.textContent=t;status.style.color=c||'#cbd5e1';}
+  function connect(){
+    var code=(input.value||'').trim().toUpperCase().replace(/[^A-Z0-9_-]/g,'');
+    if(!code){setStatus('코드 입력','#fca5a5');input.focus();return;}
+    input.value=code;
+    if(ws){try{ws.close();}catch(e){}}
+    setStatus('연결 중…','#fde68a');
+    ws=new WebSocket('wss://volleyball-room-server.sigoo132132.workers.dev/room/'+encodeURIComponent(code));
+    window.__volleyRoom.ws=ws;window.__volleyRoom.code=code;
+    try{var u=new URL(location.href);u.searchParams.set('room',code);history.replaceState(null,'',u);}catch(e){}
+    ws.onopen=function(){setStatus('연결됨','#86efac');};
+    ws.onmessage=function(ev){
+      try{var m=JSON.parse(ev.data);
+        if(m.type==='welcome'){window.__volleyRoom.side=m.side;setStatus('입장 · '+(m.players||1)+'명','#86efac');}
+        else if(m.type==='presence'){setStatus('상대 입장','#86efac');}
+        else if(m.type==='leave'){setStatus('상대 나감','#fde68a');}
+      }catch(e){}
+      window.dispatchEvent(new CustomEvent('volley-room-message',{detail:ev.data}));
+    };
+    ws.onclose=function(){setStatus('연결 끊김','#fca5a5');};
+    ws.onerror=function(){setStatus('연결 실패','#fca5a5');};
+  }
+  btn.addEventListener('click',connect);
+  input.addEventListener('keydown',function(e){e.stopPropagation();if(e.key==='Enter')connect();});
+  input.addEventListener('keyup',function(e){e.stopPropagation();});
+  var q=new URLSearchParams(location.search).get('room');
+  if(q){input.value=q;connect();}
+})();
+</script>
 </body>
 </html>
