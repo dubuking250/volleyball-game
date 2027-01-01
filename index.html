@@ -4506,62 +4506,90 @@ i.render(h,d)}let gc=new Xx,fl=new So(new fe(0,1,0),0);function wu(U,We){let Ke=
 var room=window.__volleyRoom; if(!room) return;
 var role=null, hostName="상대", guestName="상대", hostReady=false, guestReady=false, guestPresent=false;
 var guestKeys=new Set(), guestAim={x:0,z:6}, snap=null, lastPhase="lobby", hostStarted=false, myReadySent=null, seq=0, lastSnapSeq=-1, suppressPreserve=false;
+var guestSlot={team:"away",slot:0}, desiredSlotAt=0;
+function validGuestSlot(t,s){return (t==="home"&&s===1)||(t==="away"&&s===0);}
+function sameSlot(a,b){return a&&b&&a.team===b.team&&a.slot===b.slot;}
 function lobby(){return window.__volleyLobby&&window.__volleyLobby.get();}
 function myName(){var el=document.querySelector('input[aria-label="내 이름"]');return (el&&el.value.trim())||"나";}
 function send(kind,data){room.send(Object.assign({type:"volley",kind:kind},data||{}));}
-function slotsFor(mineTeam){
-  return [
-   {team:"home",slot:0,name:role==="host"?myName():hostName,ready:hostReady,isBot:false,mine:mineTeam==="home",remote:role==="host"?false:false,difficulty:null},
-   {team:"home",slot:1,name:"봇 민준",ready:true,isBot:true,mine:false,difficulty:(lobby()||{}).difficulty||"normal"},
-   {team:"away",slot:0,name:role==="guest"?myName():guestName,ready:guestReady,isBot:false,mine:mineTeam==="away",remote:role==="host",difficulty:null},
-   {team:"away",slot:1,name:"봇 하린",ready:true,isBot:true,mine:false,difficulty:(lobby()||{}).difficulty||"normal"}
-  ];
+var BOT_NAMES={"home1":"봇 민준","away0":"봇 지호","away1":"봇 하린"};
+function slotsFor(){
+  var diff=(lobby()||{}).difficulty||"normal", out=[];
+  [["home",0],["home",1],["away",0],["away",1]].forEach(function(pos){
+    var team=pos[0],slot=pos[1];
+    if(team==="home"&&slot===0)out.push({team:team,slot:slot,name:role==="host"?myName():hostName,ready:hostReady,isBot:false,mine:role==="host",remote:false,difficulty:null});
+    else if(guestSlot.team===team&&guestSlot.slot===slot)out.push({team:team,slot:slot,name:role==="guest"?myName():guestName,ready:guestReady,isBot:false,mine:role==="guest",remote:role==="host",difficulty:null});
+    else out.push({team:team,slot:slot,name:BOT_NAMES[team+slot]||"봇",ready:true,isBot:true,mine:false,remote:false,difficulty:diff});
+  });
+  return out;
+}
+function updateTeamButtons(){
+  var b1=document.getElementById("room-team-same"),b2=document.getElementById("room-team-away");
+  if(!b1||!b2)return;
+  var show=role==="guest"&&((lobby()||{}).phase||"lobby")==="lobby";
+  b1.style.display=b2.style.display=show?"":"none";
+  var same=guestSlot.team==="home";
+  b1.style.background=same?"#facc15":"rgba(255,255,255,.14)";b1.style.color=same?"#111827":"#fff";
+  b2.style.background=!same?"#facc15":"rgba(255,255,255,.14)";b2.style.color=!same?"#111827":"#fff";
+  var st=document.getElementById("room-code-status");
+  if(st&&role==="guest")st.textContent=(same?"홈 · 같은 팀":"어웨이 · 상대 팀")+(guestPresent?" · 2명":"");
+}
+function chooseSlot(team,slot,applyNow){
+  if(role!=="guest"||!validGuestSlot(team,slot))return;
+  if(((lobby()||{}).phase||"lobby")!=="lobby")return;
+  guestSlot={team:team,slot:slot};desiredSlotAt=Date.now();
+  send("slot",{name:myName(),ready:guestReady,team:team,slot:slot});
+  if(applyNow)applyLobby("lobby");
+  updateTeamButtons();
 }
 function applyLobby(phase){
   if(!window.__volleyLobby||!role) return;
   var cur=lobby()||{};
   if(!suppressPreserve){var mine0=(cur.slots||[]).find(function(x){return x.mine;});
     if(mine0){if(role==="host")hostReady=!!mine0.ready;else guestReady=!!mine0.ready;}}
-  window.__volleyLobby.set({mode:2,difficulty:cur.difficulty||"normal",phase:phase||cur.phase||"lobby",myKey:"local",slots:slotsFor(role==="host"?"home":"away")});
+  window.__volleyLobby.set({mode:2,difficulty:cur.difficulty||"normal",phase:phase||cur.phase||"lobby",myKey:"local",slots:slotsFor()});
+  updateTeamButtons();
 }
 function broadcastLobby(){
   if(role!=="host") return;
   var cur=lobby()||{};
   var mine1=(cur.slots||[]).find(function(x){return x.mine;});
   if(mine1&&!suppressPreserve)hostReady=!!mine1.ready;
-  send("lobby",{hostName:myName(),guestName:guestName,hostReady:hostReady,guestReady:guestReady,phase:cur.phase,difficulty:cur.difficulty});
+  send("lobby",{hostName:myName(),guestName:guestName,hostReady:hostReady,guestReady:guestReady,guestTeam:guestSlot.team,guestSlot:guestSlot.slot,guestPresent:guestPresent,phase:cur.phase,difficulty:cur.difficulty});
 }
 function setRole(side,players){
   var cur0=lobby()||{};
   var mine0=(cur0.slots||[]).find(function(x){return x.mine;});
   var keepReady=!!(mine0&&mine0.ready);
   role=(side==="right")?"guest":"host";
+  guestSlot={team:"away",slot:0};desiredSlotAt=0;
   guestPresent=(players>=2)||role==="guest";
   hostStarted=false; lastPhase="lobby"; myReadySent=null;
   hostReady=(role==="host")?keepReady:false;
   guestReady=(role==="guest")?keepReady:false;
   applyLobby("lobby");
-  send("hello",{name:myName(),ready:keepReady});
+  send("hello",{name:myName(),ready:keepReady,team:guestSlot.team,slot:guestSlot.slot});
   var st=document.getElementById("room-code-status");
-  if(st) st.textContent=(role==="host"?"홈 · 방장":"어웨이")+(guestPresent?" · 2명":" · 대기 중");
+  if(st&&role==="host") st.textContent="홈 · 방장"+(guestPresent?" · 2명":" · 대기 중");
+  updateTeamButtons();
 }
 // --- host: apply guest movement each frame ---
-function guestPlayer(e){return e&&e.players.find(function(p){return p.team==="away"&&p.slot===0;});}
+function guestPlayer(e){return e&&e.players.find(function(p){return p.team===guestSlot.team&&p.slot===guestSlot.slot;});}
 function homePlayer(e){return e&&e.players.find(function(p){return p.team==="home"&&p.slot===0;});}
 function hostFrame(){
   requestAnimationFrame(hostFrame);
   if(role!=="host") return;
   var e=window.__volleyEngine&&window.__volleyEngine.current; if(!e) return;
   var p=guestPlayer(e); if(!p||e.phase==="serveWalk"||e.phase==="over") return;
-  var pn=-1, x=0,z=0; // away: forward +z, screen-right -x
-  if(guestKeys.has("w")||guestKeys.has("arrowup")) z+=1;
-  if(guestKeys.has("s")||guestKeys.has("arrowdown")) z-=1;
+  var pn=(p.team==="home"?1:-1), x=0,z=0; // engine mapping: forward (0,-pn), screen-right (pn,0)
+  if(guestKeys.has("w")||guestKeys.has("arrowup")) z-=pn;
+  if(guestKeys.has("s")||guestKeys.has("arrowdown")) z+=pn;
   if(guestKeys.has("d")||guestKeys.has("arrowright")) x+=pn;
   if(guestKeys.has("a")||guestKeys.has("arrowleft")) x-=pn;
   var r=Math.hypot(x,z);
   if(p.state!=="dive"&&r>0){var sp=5.65*(guestKeys.has("shift")&&p.pos.y<=0.02?1.58:1);p.vel.x=x/r*sp;p.vel.z=z/r*sp;p.face=Math.atan2(x,z);if(p.pos.y<=0.02&&p.stateT<=0)p.state="run";}
   else if(p.state!=="dive"&&p.pos.y<=0.02){p.vel.x*=0.65;p.vel.z*=0.65;}
-  if(e.phase==="serveToss"&&e.serving==="away"){e.runUp=Math.max(0,Math.min(100,e.runUp+((p.vel.z<-1.2)?1:-0.27)));}
+  if(e.phase==="serveToss"&&e.serving===p.team&&e.serverSlot===p.slot){var fwd=-pn*p.vel.z;e.runUp=Math.max(0,Math.min(100,e.runUp+((fwd>1.2)?1:-0.27)));}
 }
 requestAnimationFrame(hostFrame);
 function hostAction(kind,aim){
@@ -4570,7 +4598,8 @@ function hostAction(kind,aim){
   var home=homePlayer(e), guest=guestPlayer(e); if(!home||!guest) return;
   var Gr=window.__volleyGr, saved=Gr?Array.from(Gr):[];
   if(Gr){Gr.clear();guestKeys.forEach(function(k){Gr.add(k);});}
-  home.isUser=false; guest.isUser=true;
+  var savedUser=e.players.map(function(p){return p.isUser;});
+  e.players.forEach(function(p){p.isUser=(p===guest);});
   try{
     if(kind==="down") A.TA(e,aim||guestAim);
     else if(kind==="up"){if(e.charging){A.cp(e,aim||guestAim);e.charging=false;}}
@@ -4580,7 +4609,7 @@ function hostAction(kind,aim){
     else if(kind==="jump-down"){e.jumpCharging=true;e.jumpCharge=0;}
     else if(kind==="jump-up"){if(e.jumpCharging){e.jumpCharging=false;A.Jx(e);}}
   }catch(err){console.error(err);}
-  home.isUser=true;
+  e.players.forEach(function(p,i){p.isUser=savedUser[i];});
   if(Gr){Gr.clear();saved.forEach(function(k){Gr.add(k);});}
 }
 // --- snapshot ---
@@ -4620,9 +4649,25 @@ window.addEventListener("pointerdown",function(ev){if(role!=="guest"||((lobby()|
 window.addEventListener("pointerup",function(ev){if(role!=="guest"||((lobby()||{}).phase!=="playing"))return;
   if(ev.button===0)send("action",{action:"up",aim:aim()});},true);
 // --- periodic sync / lobby polling ---
+function canonicalize(cur){
+  if(!cur||cur.phase!=="lobby")return cur;
+  var slots=cur.slots||[], seen={}, dup=false;
+  slots.forEach(function(s){var k=s.team+s.slot;if(seen[k])dup=true;seen[k]=1;});
+  var mine=slots.find(function(s){return s.mine;});
+  if(role==="guest"&&mine&&validGuestSlot(mine.team,mine.slot)&&!sameSlot(mine,guestSlot)){
+    guestSlot={team:mine.team,slot:mine.slot};desiredSlotAt=Date.now();
+    guestReady=!!mine.ready;myReadySent=guestReady;
+    send("slot",{name:myName(),ready:guestReady,team:guestSlot.team,slot:guestSlot.slot});
+    applyLobby("lobby");return lobby();
+  }
+  var wantMine=role==="host"?{team:"home",slot:0}:guestSlot;
+  if(dup||slots.length!==4||!mine||!sameSlot(mine,wantMine)){applyLobby("lobby");return lobby();}
+  return cur;
+}
 setInterval(function(){
   if(!role) return;
   var cur=lobby(); if(!cur) return;
+  cur=canonicalize(cur); if(!cur) return;
   var mine=cur.slots.find(function(s){return s.mine;});
   var myReady=!!(mine&&mine.ready);
   if(role==="host"){
@@ -4630,7 +4675,7 @@ setInterval(function(){
     if(cur.phase!==lastPhase){lastPhase=cur.phase;broadcastLobby();}
     if(cur.phase==="playing"&&guestPresent){var o=makeSnap();if(o)send("snap",{snap:o});}
   }else{
-    if(myReady!==myReadySent){myReadySent=myReady;guestReady=myReady;send("ready",{name:myName(),ready:myReady});}
+    if(myReady!==myReadySent){myReadySent=myReady;guestReady=myReady;send("ready",{name:myName(),ready:myReady,team:guestSlot.team,slot:guestSlot.slot});}
     if(cur.phase==="playing"&&!hostStarted){applyLobby("lobby");send("start",{});}
     else if(cur.phase==="lobby"&&hostStarted&&lastPhase==="playing"){hostStarted=false;send("back",{});}
     lastPhase=cur.phase;
@@ -4640,7 +4685,7 @@ setInterval(function(){
 setInterval(function(){
   if(role==="host")broadcastLobby();
   else if(role==="guest"){var cur=lobby()||{};var mine=(cur.slots||[]).find(function(x){return x.mine;});
-    var r=!!(mine&&mine.ready);guestReady=r;myReadySent=r;send("ready",{name:myName(),ready:r});}
+    var r=!!(mine&&mine.ready);guestReady=r;myReadySent=r;send("ready",{name:myName(),ready:r,team:guestSlot.team,slot:guestSlot.slot});}
 },1000);
 // --- messages ---
 window.addEventListener("volley-room-message",function(ev){
@@ -4649,14 +4694,16 @@ window.addEventListener("volley-room-message",function(ev){
   if(m.type==="presence"){guestPresent=true;
     if(role==="host"){applyLobby((lobby()||{}).phase);broadcastLobby();}
     else if(role==="guest"){var cur=lobby()||{};var mine=(cur.slots||[]).find(function(x){return x.mine;});
-      send("ready",{name:myName(),ready:!!(mine&&mine.ready)});}
+      send("ready",{name:myName(),ready:!!(mine&&mine.ready),team:guestSlot.team,slot:guestSlot.slot});}
     return;}
-  if(m.type==="leave"){guestPresent=false;guestReady=false;
+  if(m.type==="leave"){guestPresent=false;guestReady=false;guestSlot={team:"away",slot:0};desiredSlotAt=0;
     if(role==="host"){suppressPreserve=true;applyLobby("lobby");suppressPreserve=false;broadcastLobby();}
     return;}
   if(m.type!=="volley")return;
   if(role==="host"){
-    if(m.kind==="hello"||m.kind==="ready"){guestName=m.name||guestName;guestReady=!!m.ready;guestPresent=true;applyLobby((lobby()||{}).phase);broadcastLobby();}
+    if(m.kind==="hello"||m.kind==="ready"||m.kind==="slot"){guestName=m.name||guestName;guestReady=!!m.ready;guestPresent=true;
+      if(((lobby()||{}).phase||"lobby")==="lobby"&&validGuestSlot(m.team,m.slot))guestSlot={team:m.team,slot:m.slot};
+      applyLobby((lobby()||{}).phase);broadcastLobby();}
     else if(m.kind==="input"){guestKeys=new Set(m.keys||[]);guestAim=m.aim||guestAim;}
     else if(m.kind==="action"){hostAction(m.action,m.aim);}
     else if(m.kind==="start"){if(hostReady&&guestReady){window.__volleyLobby.api.startMatch({}).then(function(){lastPhase="playing";broadcastLobby();}).catch(function(e){console.error(e);});}}
@@ -4664,6 +4711,15 @@ window.addEventListener("volley-room-message",function(ev){
   }else if(role==="guest"){
     if(m.kind==="hello"){hostName=m.name||hostName;hostReady=!!m.ready;applyLobby((lobby()||{}).phase);}
     else if(m.kind==="lobby"){hostName=m.hostName||hostName;guestName=m.guestName||guestName;hostReady=!!m.hostReady;
+      if(validGuestSlot(m.guestTeam,m.guestSlot)){
+        var incoming={team:m.guestTeam,slot:m.guestSlot};
+        if(!sameSlot(incoming,guestSlot)){
+          if((m.phase||"lobby")==="lobby"){
+            if(Date.now()-desiredSlotAt<2500)send("slot",{name:myName(),ready:guestReady,team:guestSlot.team,slot:guestSlot.slot});
+            else guestSlot=incoming;
+          }
+        }
+      }
       var reset=(lastPhase==="playing"&&(m.phase||"lobby")==="lobby");
       if(reset){guestReady=false;myReadySent=false;}
       else guestReady=(myReadySent!==null?myReadySent:!!m.guestReady);
@@ -4672,11 +4728,28 @@ window.addEventListener("volley-room-message",function(ev){
       applyLobby(m.phase||"lobby");
       suppressPreserve=false;
       lastPhase=m.phase||"lobby";
-      if(!reset&&myReadySent!==null&&myReadySent!==!!m.guestReady)send("ready",{name:myName(),ready:myReadySent});}
+      if(!reset&&myReadySent!==null&&myReadySent!==!!m.guestReady)send("ready",{name:myName(),ready:myReadySent,team:guestSlot.team,slot:guestSlot.slot});}
     else if(m.kind==="snap"){applySnap(m.snap);}
   }
 });
-window.__volleyOnline={get role(){return role;}};
+(function(){
+  var panel=document.getElementById("room-code-panel"); if(!panel)return;
+  [["room-team-same","같은 팀","home",1],["room-team-away","상대 팀","away",0]].forEach(function(cfg){
+    var b=document.createElement("button");b.id=cfg[0];b.type="button";b.textContent=cfg[1];
+    b.style.cssText="display:none;padding:6px 10px;border:0;border-radius:8px;background:rgba(255,255,255,.14);color:#fff;font-weight:700;cursor:pointer";
+    b.addEventListener("click",function(){chooseSlot(cfg[2],cfg[3],true);});
+    panel.appendChild(b);
+  });
+  updateTeamButtons();
+})();
+window.addEventListener("click",function(ev){
+  if(role!=="guest")return;
+  var b=ev.target&&ev.target.closest?ev.target.closest("button"):null; if(!b)return;
+  var label=b.getAttribute("aria-label")||"";
+  if(label==="홈 슬롯 2 사람으로 앉기")chooseSlot("home",1,false);
+  else if(label==="어웨이 슬롯 1 사람으로 앉기")chooseSlot("away",0,false);
+},true);
+window.__volleyOnline={get role(){return role;},get guestSlot(){return {team:guestSlot.team,slot:guestSlot.slot};},chooseSlot:chooseSlot};
 })();
 </script>
 </body>
