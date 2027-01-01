@@ -4457,6 +4457,8 @@ i.render(h,d)}let gc=new Xx,fl=new So(new fe(0,1,0),0);function wu(U,We){let Ke=
 </script>
 
 <div id="room-code-panel" style="position:fixed;top:12px;right:12px;z-index:99999;display:flex;gap:6px;align-items:center;background:rgba(15,23,42,.88);color:#fff;padding:8px 10px;border-radius:12px;font:600 13px system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.35)">
+  <label for="player-name-input">이름</label>
+  <input id="player-name-input" maxlength="12" placeholder="내 이름" autocomplete="off" style="width:84px;padding:6px 8px;border:0;border-radius:8px;outline:none">
   <label for="room-code-input">방 코드</label>
   <input id="room-code-input" maxlength="24" placeholder="예: ABCD" autocomplete="off" style="width:92px;padding:6px 8px;border:0;border-radius:8px;outline:none;text-transform:uppercase">
   <button id="room-code-join" type="button" style="padding:6px 10px;border:0;border-radius:8px;background:#22c55e;color:#fff;font-weight:700;cursor:pointer">입장</button>
@@ -4505,12 +4507,14 @@ i.render(h,d)}let gc=new Xx,fl=new So(new fe(0,1,0),0);function wu(U,We){let Ke=
 "use strict";
 var room=window.__volleyRoom; if(!room) return;
 var role=null, hostName="상대", guestName="상대", hostReady=false, guestReady=false, guestPresent=false;
-var guestKeys=new Set(), guestAim={x:0,z:6}, snap=null, lastPhase="lobby", hostStarted=false, myReadySent=null, seq=0, lastSnapSeq=-1, suppressPreserve=false;
+var guestKeys=new Set(), guestAim={x:0,z:6}, snap=null, snapBuf=[], lastGuestT=0, lastPhase="lobby", hostStarted=false, myReadySent=null, seq=0, lastSnapSeq=-1, suppressPreserve=false;
 var guestSlot={team:"away",slot:0}, desiredSlotAt=0;
 function validGuestSlot(t,s){return (t==="home"&&s===1)||(t==="away"&&s===0);}
 function sameSlot(a,b){return a&&b&&a.team===b.team&&a.slot===b.slot;}
 function lobby(){return window.__volleyLobby&&window.__volleyLobby.get();}
-function myName(){var el=document.querySelector('input[aria-label="내 이름"]');return (el&&el.value.trim())||"나";}
+function myName(){var el=document.getElementById("player-name-input");var v=el&&el.value.trim();if(v)return v.slice(0,12);var el2=document.querySelector('input[aria-label="내 이름"]');return (el2&&el2.value.trim())||"나";}
+var lastName=myName();
+function sendName(){lastName=myName();if(!role)return;applyLobby((lobby()||{}).phase);send("name",{name:myName(),ready:role==="host"?hostReady:guestReady,team:guestSlot.team,slot:guestSlot.slot});if(role==="host")broadcastLobby();}
 function send(kind,data){room.send(Object.assign({type:"volley",kind:kind},data||{}));}
 var BOT_NAMES={"home1":"봇 민준","away0":"봇 지호","away1":"봇 하린"};
 function slotsFor(){
@@ -4617,12 +4621,14 @@ var SCALARS=["phase","serving","serverSlot","touches","lastTouch","lastToucher",
 function makeSnap(){
   var e=window.__volleyEngine&&window.__volleyEngine.current; if(!e) return null;
   var o={seq:++seq,players:e.players.map(function(p){return{team:p.team,slot:p.slot,pos:p.pos,vel:p.vel,state:p.state,stateT:p.stateT,face:p.face,stamina:p.stamina,cool:p.cool,anim:p.anim};}),
-    ball:{pos:e.ball.pos,vel:e.ball.vel,rot:e.ball.rot,effect:e.ball.effect,effectT:e.ball.effectT,effectDir:e.ball.effectDir,trail:e.ball.trail.slice(-14)}};
+    ball:{pos:e.ball.pos,vel:e.ball.vel,rot:e.ball.rot,effect:e.ball.effect,effectT:e.ball.effectT,effectDir:e.ball.effectDir,trail:e.ball.trail.slice(-8)}};
   SCALARS.forEach(function(k){o[k]=e[k];});
+  if(seq%15!==1){delete o.stats;delete o.log;}
   return o;
 }
 function applySnap(o){
   if(!o||o.seq<=lastSnapSeq) return; lastSnapSeq=o.seq; snap=o;
+  snapBuf.push({t:performance.now(),o:o}); if(snapBuf.length>12)snapBuf.shift();
   var e=window.__volleyEngine&&window.__volleyEngine.current; if(!e) return;
   SCALARS.forEach(function(k){if(k in o)e[k]=o[k];});
   if(o.ball){e.ball.vel=o.ball.vel;e.ball.rot=o.ball.rot;e.ball.effect=o.ball.effect;e.ball.effectT=o.ball.effectT;e.ball.effectDir=o.ball.effectDir;if(o.ball.trail)e.ball.trail=o.ball.trail;}
@@ -4630,19 +4636,57 @@ function applySnap(o){
 }
 function guestFrame(){
   requestAnimationFrame(guestFrame);
+  var now=performance.now(), dt=Math.min(0.05,lastGuestT?(now-lastGuestT)/1000:0.016); lastGuestT=now;
   if(role!=="guest"||!snap) return;
   var e=window.__volleyEngine&&window.__volleyEngine.current; if(!e) return;
-  window.__volleySkipSim=((lobby()||{}).phase==="playing");
-  if(snap.ball&&e.ball){["x","y","z"].forEach(function(a){e.ball.pos[a]+=(snap.ball.pos[a]-e.ball.pos[a])*0.55;});}
-  snap.players.forEach(function(sp){var p=e.players.find(function(q){return q.team===sp.team&&q.slot===sp.slot;});if(!p)return;["x","y","z"].forEach(function(a){p.pos[a]+=(sp.pos[a]-p.pos[a])*0.55;});});
+  var playing=((lobby()||{}).phase==="playing");
+  window.__volleySkipSim=playing;
+  // render ~60ms in the past, interpolating between the two surrounding snapshots;
+  // if the newest snapshot is older than that, extrapolate with velocity (max 120ms)
+  var rt=now-60, a=null,b=null;
+  for(var i=0;i<snapBuf.length;i++){if(snapBuf[i].t<=rt)a=snapBuf[i];else{b=snapBuf[i];break;}}
+  if(!a)a=snapBuf[0]; if(!b)b=a;
+  var span=Math.max(1,b.t-a.t), f=a===b?1:Math.max(0,Math.min(1,(rt-a.t)/span));
+  var extra=a===b?Math.min(0.12,Math.max(0,(rt-a.t)/1000)):0;
+  function targetPos(pa,pb,vel){var o={};["x","y","z"].forEach(function(ax){o[ax]=pa[ax]+(pb[ax]-pa[ax])*f+(vel?vel[ax]*extra:0);});return o;}
+  if(snap.ball&&e.ball&&a.o.ball&&b.o.ball){var bt=targetPos(a.o.ball.pos,b.o.ball.pos,b.o.ball.vel);
+    ["x","y","z"].forEach(function(ax){e.ball.pos[ax]=bt[ax];});}
+  b.o.players.forEach(function(sp){
+    var p=e.players.find(function(q){return q.team===sp.team&&q.slot===sp.slot;});if(!p)return;
+    var sa=a.o.players.find(function(q){return q.team===sp.team&&q.slot===sp.slot;})||sp;
+    var tp=targetPos(sa.pos,sp.pos,sp.vel);
+    var mine=(sp.team===guestSlot.team&&sp.slot===guestSlot.slot);
+    if(mine&&playing){
+      // client prediction: move my player immediately from local keys, then reconcile gently
+      var pn=(p.team==="home"?1:-1),x=0,z=0;
+      if(myKeys.has("w")||myKeys.has("arrowup"))z-=pn;
+      if(myKeys.has("s")||myKeys.has("arrowdown"))z+=pn;
+      if(myKeys.has("d")||myKeys.has("arrowright"))x+=pn;
+      if(myKeys.has("a")||myKeys.has("arrowleft"))x-=pn;
+      var r=Math.hypot(x,z);
+      if(r>0&&p.state!=="dive"&&e.phase!=="serveWalk"&&e.phase!=="over"){
+        var spd=5.65*(myKeys.has("shift")&&p.pos.y<=0.02?1.58:1);
+        p.pos.x+=x/r*spd*dt; p.pos.z+=z/r*spd*dt; p.face=Math.atan2(x,z);
+      }
+      p.pos.x=Math.max(-6,Math.min(6,p.pos.x));
+      p.pos.z=p.team==="home"?Math.max(0.15,Math.min(11,p.pos.z)):Math.max(-11,Math.min(-0.15,p.pos.z));
+      var err=Math.hypot(tp.x-p.pos.x,tp.z-p.pos.z);
+      if(err>1.6){p.pos.x=tp.x;p.pos.z=tp.z;}
+      else{var k=1-Math.exp(-dt*7);p.pos.x+=(tp.x-p.pos.x)*k;p.pos.z+=(tp.z-p.pos.z)*k;}
+      p.pos.y+=(tp.y-p.pos.y)*(1-Math.exp(-dt*22));
+    }else{
+      ["x","y","z"].forEach(function(ax){p.pos[ax]=tp[ax];});
+    }
+  });
 }
 requestAnimationFrame(guestFrame);
 // --- guest input capture ---
 var myKeys=new Set();
 function aim(){var a=window.__volleyAim&&window.__volleyAim.current;return a?{x:a.x,z:a.z}:{x:0,z:6};}
-window.addEventListener("keydown",function(ev){if(role!=="guest")return;if(((lobby()||{}).phase)!=="playing"){myKeys.add(ev.key.toLowerCase());return;}var k=ev.key.toLowerCase();if(ev.repeat)return;myKeys.add(k);
+function sendInputNow(){if(role==="guest"&&((lobby()||{}).phase==="playing"))send("input",{keys:Array.from(myKeys),aim:aim()});}
+window.addEventListener("keydown",function(ev){if(role!=="guest")return;if(ev.target&&/INPUT|TEXTAREA/.test(ev.target.tagName||""))return;if(((lobby()||{}).phase)!=="playing"){myKeys.add(ev.key.toLowerCase());return;}var k=ev.key.toLowerCase();if(ev.repeat)return;myKeys.add(k);sendInputNow();
   if(k==="e")send("action",{action:"e-down",aim:aim()}); if(k===" ")send("action",{action:"jump-down",aim:aim()});},true);
-window.addEventListener("keyup",function(ev){if(role!=="guest")return;var k=ev.key.toLowerCase();myKeys.delete(k);
+window.addEventListener("keyup",function(ev){if(role!=="guest")return;var k=ev.key.toLowerCase();myKeys.delete(k);sendInputNow();
   if(k==="e")send("action",{action:"e-up",aim:aim()}); if(k===" ")send("action",{action:"jump-up",aim:aim()});},true);
 window.addEventListener("pointerdown",function(ev){if(role!=="guest"||((lobby()||{}).phase!=="playing"))return;
   if(ev.button===0)send("action",{action:"down",aim:aim()}); if(ev.button===2)send("action",{action:"right",aim:aim()});},true);
@@ -4681,7 +4725,8 @@ setInterval(function(){
     lastPhase=cur.phase;
     if(cur.phase==="playing")send("input",{keys:Array.from(myKeys),aim:aim()});
   }
-},50);
+  if(myName()!==lastName)sendName();
+},33);
 setInterval(function(){
   if(role==="host")broadcastLobby();
   else if(role==="guest"){var cur=lobby()||{};var mine=(cur.slots||[]).find(function(x){return x.mine;});
@@ -4701,7 +4746,7 @@ window.addEventListener("volley-room-message",function(ev){
     return;}
   if(m.type!=="volley")return;
   if(role==="host"){
-    if(m.kind==="hello"||m.kind==="ready"||m.kind==="slot"){guestName=m.name||guestName;guestReady=!!m.ready;guestPresent=true;
+    if(m.kind==="hello"||m.kind==="ready"||m.kind==="slot"||m.kind==="name"){guestName=m.name||guestName;guestReady=!!m.ready;guestPresent=true;
       if(((lobby()||{}).phase||"lobby")==="lobby"&&validGuestSlot(m.team,m.slot))guestSlot={team:m.team,slot:m.slot};
       applyLobby((lobby()||{}).phase);broadcastLobby();}
     else if(m.kind==="input"){guestKeys=new Set(m.keys||[]);guestAim=m.aim||guestAim;}
@@ -4709,7 +4754,7 @@ window.addEventListener("volley-room-message",function(ev){
     else if(m.kind==="start"){if(hostReady&&guestReady){window.__volleyLobby.api.startMatch({}).then(function(){lastPhase="playing";broadcastLobby();}).catch(function(e){console.error(e);});}}
     else if(m.kind==="back"){window.__volleyLobby.api.backToLobby({}).then(function(){hostReady=false;guestReady=false;suppressPreserve=true;applyLobby("lobby");suppressPreserve=false;broadcastLobby();}).catch(function(){});}
   }else if(role==="guest"){
-    if(m.kind==="hello"){hostName=m.name||hostName;hostReady=!!m.ready;applyLobby((lobby()||{}).phase);}
+    if(m.kind==="hello"||m.kind==="name"){hostName=m.name||hostName;if(m.kind==="hello")hostReady=!!m.ready;applyLobby((lobby()||{}).phase);}
     else if(m.kind==="lobby"){hostName=m.hostName||hostName;guestName=m.guestName||guestName;hostReady=!!m.hostReady;
       if(validGuestSlot(m.guestTeam,m.guestSlot)){
         var incoming={team:m.guestTeam,slot:m.guestSlot};
@@ -4741,6 +4786,22 @@ window.addEventListener("volley-room-message",function(ev){
     panel.appendChild(b);
   });
   updateTeamButtons();
+  var ni=document.getElementById("player-name-input");
+  if(ni){
+    try{var saved=localStorage.getItem("volley-name");if(saved)ni.value=saved;}catch(e){}
+    if(!ni.value){var li=document.querySelector('input[aria-label="내 이름"]');if(li&&li.value.trim()&&li.value.trim()!=="나")ni.value=li.value.trim();}
+    lastName=myName();
+    var nameTimer=null;
+    ni.addEventListener("keydown",function(ev){ev.stopPropagation();});
+    ni.addEventListener("keyup",function(ev){ev.stopPropagation();});
+    ni.addEventListener("input",function(){
+      try{localStorage.setItem("volley-name",ni.value.trim());}catch(e){}
+      var li2=document.querySelector('input[aria-label="내 이름"]');
+      if(li2&&li2.value!==ni.value){try{var setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,"value").set;setter.call(li2,ni.value);li2.dispatchEvent(new Event("input",{bubbles:true}));}catch(e){}}
+      clearTimeout(nameTimer);nameTimer=setTimeout(sendName,250);
+    });
+    ni.addEventListener("change",sendName);
+  }
 })();
 window.addEventListener("click",function(ev){
   if(role!=="guest")return;
