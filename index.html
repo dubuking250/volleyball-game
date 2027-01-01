@@ -4521,6 +4521,7 @@ function syncEngineLooks(){var e=window.__volleyEngine&&window.__volleyEngine.cu
 var key=role+"|"+guestSlot.team+guestSlot.slot+"|"+lookJson(hostLook)+"|"+lookJson(guestLook)+"|"+lookJson(myLook());
 if(e===lastLookEngine&&key===lastLookSyncKey)return; lastLookEngine=e; lastLookSyncKey=key;
 e.players.forEach(function(p){var L=lookFor(p.team,p.slot);if(lookJson(p.look)!==lookJson(L))p.look=L||null;});}
+var hostActionSeqSeen=-1;
 var actionSeqOut=0, actionSession=Math.random().toString(36).slice(2,9), seenActionIds=new Set(), lastRemotePress={}, snapStaleSince=0;
 var sharedPaused=false, pauseSeq=0, applyingPauseUntil=0, exitSeq=0, applyingExitUntil=0, deferredRemoteUps=[];
 var lastSnapSendAt=0, lastInputSendAt=0, lastHostInputSendAt=0, lastGuestInputAt=0, lastHostInputAt=0, hostMyKeys=new Set(), guestMouseDown=false, hostMouseDown=false;
@@ -4685,7 +4686,7 @@ function setRole(side,players){
   guestSlot={team:"away",slot:0};desiredSlotAt=0;botSlots={};botSeq=0;hostLook=null;guestLook=null;myLookJson=lookJson(myLook());
   onlineMode=(role==="host")?cleanMode(cur0.mode||2):2;modeSeq=0;pruneSlotsForMode();
   guestPresent=(players>=2)||role==="guest";
-  hostStarted=false; lastPhase="lobby"; myReadySent=null; prevSnapKey=null; snap=null; window.__volleySkipSim=false;
+  hostStarted=false; lastPhase="lobby"; myReadySent=null; prevSnapKey=null; snap=null; hostActionSeqSeen=-1; lastSnapSeq=-1; window.__volleySkipSim=false;
   sharedPaused=false; deferredRemoteUps=[]; guestKeys.clear(); hostKeys.clear(); hostMyKeys.clear();
   hostReady=(role==="host")?keepReady:false;
   guestReady=(role==="guest")?keepReady:false;
@@ -4779,19 +4780,34 @@ function applySnap(o){
   // host stays authoritative for score/phase; touch state only moves forward.
   // A snapshot from before a locally-applied hit must not rewind touches/
   // lastToucher/cool/ball, or the engine re-triggers the same hit repeatedly.
-  var staleTouch=(o.actionSeq!=null&&e.actionSeq!=null&&o.actionSeq<e.actionSeq);
-  if(staleTouch){if(!snapStaleSince)snapStaleSince=performance.now();if(performance.now()-snapStaleSince>700)staleTouch=false;}
-  else snapStaleSince=0;
-  o.__staleTouch=staleTouch;
-  var TOUCH_KEYS={touches:1,lastTouch:1,lastToucher:1,lastKind:1,lastHitBy:1,atkPower:1,atkPerfect:1,atkT:1,call:1,badge:1,msg:1,msgT:1,shake:1};
-  SCALARS.forEach(function(k){if(k in o&&!(staleTouch&&TOUCH_KEYS[k]))e[k]=o[k];});
-  if(!staleTouch&&o.actionSeq!=null)e.actionSeq=o.actionSeq;
+  // Host and guest actionSeq are DIFFERENT counters (each side counts its own
+  // local hits, bots included). Comparing them made snapshots look "stale"
+  // once the counts diverged mid-rally: correction froze ~700ms, then snapped
+  // back -- the tudududu stutter. Track the host counter on its own.
+  var hostHit=(o.actionSeq!=null&&o.actionSeq>hostActionSeqSeen);
+  if(o.actionSeq!=null)hostActionSeqSeen=Math.max(hostActionSeqSeen,o.actionSeq);
+  var staleTouch=false;
+  o.__staleTouch=false; o.__hostHit=hostHit;
+  var phaseKey=JSON.stringify([o.score,o.sets,o.phase]);
+  var phaseChanged=(prevSnapKey!==null&&prevSnapKey!==phaseKey);
+  // Timers (timer/msgT/atkT/shake) must never be rewound by a snapshot, and
+  // touch state only needs adopting when the host actually hit the ball or
+  // the phase/score changed -- otherwise local prediction runs untouched.
+  var TOUCH_KEYS={touches:1,lastTouch:1,lastToucher:1,lastKind:1,lastHitBy:1,atkPower:1,atkPerfect:1,call:1,badge:1,msg:1};
+  var NEVER_KEYS={timer:1,msgT:1,atkT:1,shake:1};
+  SCALARS.forEach(function(k){if(!(k in o)||NEVER_KEYS[k])return;
+    if(TOUCH_KEYS[k]&&!hostHit&&!phaseChanged)return;
+    e[k]=o[k];});
   var key=JSON.stringify([o.score,o.sets,o.phase]);
   var hard=(prevSnapKey===null)||(prevSnapKey!==key&&(o.phase==="serveWalk"||o.phase==="over"||o.phase==="serveToss"));
   prevSnapKey=key;
-  if(o.ball&&!staleTouch){
-    // blend velocity toward host instead of stomping local ball physics
-    ["x","y","z"].forEach(function(ax){e.ball.vel[ax]+=(o.ball.vel[ax]-e.ball.vel[ax])*0.35;});
+  if(o.ball){
+    // On a host hit, adopt the host trajectory outright (one clean resync).
+    // Between hits barely touch velocity: a 0.35 blend at 50Hz fought local
+    // physics every snapshot and made the ball judder once sims diverged.
+    var vb=hostHit?1:0.04;
+    ["x","y","z"].forEach(function(ax){e.ball.vel[ax]+=(o.ball.vel[ax]-e.ball.vel[ax])*vb;});
+    if(hostHit){e.ball.pos.x+=(o.ball.pos.x-e.ball.pos.x)*0.6;e.ball.pos.y+=(o.ball.pos.y-e.ball.pos.y)*0.6;e.ball.pos.z+=(o.ball.pos.z-e.ball.pos.z)*0.6;}
     e.ball.rot=o.ball.rot;
     if(o.ball.effect!==e.ball.effect){e.ball.effect=o.ball.effect;e.ball.effectT=o.ball.effectT;e.ball.effectDir=o.ball.effectDir;}
   }
@@ -4800,8 +4816,13 @@ function applySnap(o){
     p.stamina=sp.stamina;p.cool=Math.max(p.cool||0,sp.cool||0);
     var isRemoteHuman=(sp.team==="home"&&sp.slot===0);
     if(isRemoteHuman){
-      if(p.state!==sp.state){p.state=sp.state;p.stateT=sp.stateT;}
-      else p.stateT=Math.min(p.stateT,sp.stateT);
+      var ACTION_STATES={spike:1,set:1,bump:1,block:1,dive:1,jump:1};
+      if(ACTION_STATES[sp.state]){
+        if(p.state!==sp.state){p.state=sp.state;p.stateT=sp.stateT;}
+        else p.stateT=Math.min(p.stateT,sp.stateT);
+      }else if(!ACTION_STATES[p.state]||p.stateT<=0){
+        p.state=Math.hypot(p.vel.x,p.vel.z)>0.6?"run":"idle";
+      }
       p.face=sp.face;
     }
     if(hard){p.pos={x:sp.pos.x,y:sp.pos.y,z:sp.pos.z};p.vel={x:sp.vel.x,y:sp.vel.y,z:sp.vel.z};
@@ -4827,25 +4848,30 @@ function guestFrame(){
   if(!playing||!snap) return;
   // soft correction toward the host's latest state, extrapolated to "now" (not the past).
   // Correction speed is capped, so divergence is absorbed smoothly -- never a teleport.
-  var age=Math.min(0.08,Math.max(0,(now-snapAt)/1000));
+  var rawAge=Math.max(0,(now-snapAt)/1000);
+  // If the newest snapshot is old (jitter), trust local simulation instead of
+  // pulling everything back toward a frozen extrapolated target, then
+  // jumping forward when the next snapshot lands.
+  if(rawAge>0.09)return;
+  var age=Math.min(0.05,rawAge);
   function correct(pos,spPos,spVel,rate,maxSpeed,doY){
     var tx=spPos.x+spVel.x*age, tz=spPos.z+spVel.z*age;
     var ex=tx-pos.x, ez=tz-pos.z;
-    if(!doY&&Math.hypot(ex,ez)<0.02)return;
+    if(!doY&&Math.hypot(ex,ez)<0.05)return;
     var k=1-Math.exp(-dt*rate), sx=ex*k, sz=ez*k;
     var len=Math.hypot(sx,sz), cap=maxSpeed*dt;
     if(len>cap&&len>0){sx*=cap/len;sz*=cap/len;}
     pos.x+=sx; pos.z+=sz;
     if(doY){var ty=spPos.y+spVel.y*age;pos.y+=(ty-pos.y)*(1-Math.exp(-dt*10));}
   }
-  if(snap.ball&&e.ball&&!snap.__staleTouch)correct(e.ball.pos,snap.ball.pos,snap.ball.vel,9,10,true);
+  if(snap.ball&&e.ball)correct(e.ball.pos,snap.ball.pos,snap.ball.vel,3,3,true);
   snap.players.forEach(function(sp){
     var p=e.players.find(function(q){return q.team===sp.team&&q.slot===sp.slot;});if(!p)return;
     var mine=(sp.team===guestSlot.team&&sp.slot===guestSlot.slot);
     var remoteHuman=(sp.team==="home"&&sp.slot===0);
-    if(mine)correct(p.pos,sp.pos,sp.vel,1.2,1.5,false);        // my movement is local-first
-    else if(remoteHuman)correct(p.pos,sp.pos,sp.vel,10,8,true); // host player: keys drive, snap trims drift
-    else correct(p.pos,sp.pos,sp.vel,5,5,true);                 // bots: local AI + drift trim
+    if(mine)correct(p.pos,sp.pos,sp.vel,0.6,0.8,false);        // my movement is local-first
+    else if(remoteHuman)correct(p.pos,sp.pos,sp.vel,4,3,true); // host player: keys drive, snap trims drift
+    else correct(p.pos,sp.pos,sp.vel,2.5,2,true);              // bots: local AI + drift trim
   });
 }
 requestAnimationFrame(guestFrame);
