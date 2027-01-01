@@ -4507,7 +4507,7 @@ i.render(h,d)}let gc=new Xx,fl=new So(new fe(0,1,0),0);function wu(U,We){let Ke=
 "use strict";
 var room=window.__volleyRoom; if(!room) return;
 var role=null, hostName="상대", guestName="상대", hostReady=false, guestReady=false, guestPresent=false;
-var guestKeys=new Set(), guestAim={x:0,z:6}, snap=null, snapBuf=[], lastGuestT=0, lastPhase="lobby", hostStarted=false, myReadySent=null, seq=0, lastSnapSeq=-1, suppressPreserve=false;
+var guestKeys=new Set(), guestAim={x:0,z:6}, hostKeys=new Set(), hostAim={x:0,z:-6}, snap=null, snapBuf=[], snapAt=0, prevSnapKey=null, lastGuestT=0, lastPhase="lobby", hostStarted=false, myReadySent=null, seq=0, lastSnapSeq=-1, suppressPreserve=false;
 var guestSlot={team:"away",slot:0}, desiredSlotAt=0, botSlots={}, slotSeq=0;
 function cleanBots(o){var out={};if(o&&typeof o==="object")["home1","away0","away1"].forEach(function(k){if(o[k])out[k]=true;});return out;}
 function validGuestSlot(t,s){return (t==="home"&&s===1)||(t==="away"&&s===0);}
@@ -4570,7 +4570,7 @@ function setRole(side,players){
   role=(side==="right")?"guest":"host";
   guestSlot={team:"away",slot:0};desiredSlotAt=0;botSlots={};
   guestPresent=(players>=2)||role==="guest";
-  hostStarted=false; lastPhase="lobby"; myReadySent=null;
+  hostStarted=false; lastPhase="lobby"; myReadySent=null; prevSnapKey=null; snap=null; window.__volleySkipSim=false;
   hostReady=(role==="host")?keepReady:false;
   guestReady=(role==="guest")?keepReady:false;
   applyLobby("lobby");
@@ -4579,45 +4579,49 @@ function setRole(side,players){
   if(st&&role==="host") st.textContent="홈 · 방장"+(guestPresent?" · 2명":" · 대기 중");
   updateTeamButtons();
 }
-// --- host: apply guest movement each frame ---
+// --- remote human movement: each side simulates locally, remote keys drive the remote player ---
 function guestPlayer(e){return e&&e.players.find(function(p){return p.team===guestSlot.team&&p.slot===guestSlot.slot;});}
 function homePlayer(e){return e&&e.players.find(function(p){return p.team==="home"&&p.slot===0;});}
+function applyRemoteMovement(e,p,keys){
+  if(!e||!p||e.phase==="serveWalk"||e.phase==="over") return;
+  var pn=(p.team==="home"?1:-1), x=0,z=0;
+  if(keys.has("w")||keys.has("arrowup")) z-=pn;
+  if(keys.has("s")||keys.has("arrowdown")) z+=pn;
+  if(keys.has("d")||keys.has("arrowright")) x+=pn;
+  if(keys.has("a")||keys.has("arrowleft")) x-=pn;
+  var r=Math.hypot(x,z);
+  if(p.state!=="dive"&&r>0){var sp=5.65*(keys.has("shift")&&p.pos.y<=0.02?1.58:1);p.vel.x=x/r*sp;p.vel.z=z/r*sp;p.face=Math.atan2(x,z);if(p.pos.y<=0.02&&p.stateT<=0)p.state="run";}
+  else if(p.state!=="dive"&&p.pos.y<=0.02){p.vel.x*=0.65;p.vel.z*=0.65;}
+  if(e.phase==="serveToss"&&e.serving===p.team&&e.serverSlot===p.slot){var fwd=-pn*p.vel.z;e.runUp=Math.max(0,Math.min(100,e.runUp+((fwd>1.2)?1:-0.27)));}
+}
 function hostFrame(){
   requestAnimationFrame(hostFrame);
   if(role!=="host") return;
   var e=window.__volleyEngine&&window.__volleyEngine.current; if(!e) return;
-  var p=guestPlayer(e); if(!p||e.phase==="serveWalk"||e.phase==="over") return;
-  var pn=(p.team==="home"?1:-1), x=0,z=0; // engine mapping: forward (0,-pn), screen-right (pn,0)
-  if(guestKeys.has("w")||guestKeys.has("arrowup")) z-=pn;
-  if(guestKeys.has("s")||guestKeys.has("arrowdown")) z+=pn;
-  if(guestKeys.has("d")||guestKeys.has("arrowright")) x+=pn;
-  if(guestKeys.has("a")||guestKeys.has("arrowleft")) x-=pn;
-  var r=Math.hypot(x,z);
-  if(p.state!=="dive"&&r>0){var sp=5.65*(guestKeys.has("shift")&&p.pos.y<=0.02?1.58:1);p.vel.x=x/r*sp;p.vel.z=z/r*sp;p.face=Math.atan2(x,z);if(p.pos.y<=0.02&&p.stateT<=0)p.state="run";}
-  else if(p.state!=="dive"&&p.pos.y<=0.02){p.vel.x*=0.65;p.vel.z*=0.65;}
-  if(e.phase==="serveToss"&&e.serving===p.team&&e.serverSlot===p.slot){var fwd=-pn*p.vel.z;e.runUp=Math.max(0,Math.min(100,e.runUp+((fwd>1.2)?1:-0.27)));}
+  applyRemoteMovement(e,guestPlayer(e),guestKeys);
 }
 requestAnimationFrame(hostFrame);
-function hostAction(kind,aim){
+function applyRemoteAction(kind,aim,findPlayer,keys){
   if(((lobby()||{}).phase)!=="playing")return;
   var e=window.__volleyEngine&&window.__volleyEngine.current, A=window.__volleyActions; if(!e||!A) return;
-  var home=homePlayer(e), guest=guestPlayer(e); if(!home||!guest) return;
+  var remote=findPlayer(e); if(!remote) return;
   var Gr=window.__volleyGr, saved=Gr?Array.from(Gr):[];
-  if(Gr){Gr.clear();guestKeys.forEach(function(k){Gr.add(k);});}
+  if(Gr){Gr.clear();keys.forEach(function(k){Gr.add(k);});}
   var savedUser=e.players.map(function(p){return p.isUser;});
-  e.players.forEach(function(p){p.isUser=(p===guest);});
+  e.players.forEach(function(p){p.isUser=(p===remote);});
   try{
-    if(kind==="down") A.TA(e,aim||guestAim);
-    else if(kind==="up"){if(e.charging){A.cp(e,aim||guestAim);e.charging=false;}}
+    if(kind==="down") A.TA(e,aim);
+    else if(kind==="up"){if(e.charging){A.cp(e,aim);e.charging=false;}}
     else if(kind==="right") A.EA(e);
-    else if(kind==="e-down") A.MA(e,aim||guestAim);
-    else if(kind==="e-up"){if(e.tossCharging){e.tossCharging=false;A.hf(e,aim||guestAim);}}
+    else if(kind==="e-down") A.MA(e,aim);
+    else if(kind==="e-up"){if(e.tossCharging){e.tossCharging=false;A.hf(e,aim);}}
     else if(kind==="jump-down"){e.jumpCharging=true;e.jumpCharge=0;}
     else if(kind==="jump-up"){if(e.jumpCharging){e.jumpCharging=false;A.Jx(e);}}
   }catch(err){console.error(err);}
   e.players.forEach(function(p,i){p.isUser=savedUser[i];});
   if(Gr){Gr.clear();saved.forEach(function(k){Gr.add(k);});}
 }
+function hostAction(kind,aim){applyRemoteAction(kind,aim||guestAim,guestPlayer,guestKeys);}
 // --- snapshot ---
 var SCALARS=["phase","serving","serverSlot","touches","lastTouch","lastToucher","lastKind","lastHitBy","score","sets","setScores","target","setsToWin","pendingSet","winner","msg","msgT","timer","atkPower","atkPerfect","atkT","call","badge","stats","log","verdict","replayVerdict","replayFocus","netFault","netFaultReason","shake"];
 function makeSnap(){
@@ -4629,57 +4633,59 @@ function makeSnap(){
   return o;
 }
 function applySnap(o){
-  if(!o||o.seq<=lastSnapSeq) return; lastSnapSeq=o.seq; snap=o;
-  snapBuf.push({t:performance.now(),o:o}); if(snapBuf.length>12)snapBuf.shift();
+  if(!o||o.seq<=lastSnapSeq) return; lastSnapSeq=o.seq; snap=o; snapAt=performance.now();
+  snapBuf.push({t:snapAt,o:o}); if(snapBuf.length>12)snapBuf.shift();
   var e=window.__volleyEngine&&window.__volleyEngine.current; if(!e) return;
+  // host stays authoritative for score/phase/touches; local sim runs everything else
   SCALARS.forEach(function(k){if(k in o)e[k]=o[k];});
-  e.charging=false;e.jumpCharging=false;e.tossCharging=false;e.power=45;e.runUp=0;e.jumpCharge=0;e.tossCharge=0;e.tossT=0;
-  if(o.ball){e.ball.vel=o.ball.vel;e.ball.rot=o.ball.rot;e.ball.effect=o.ball.effect;e.ball.effectT=o.ball.effectT;e.ball.effectDir=o.ball.effectDir;if(o.ball.trail)e.ball.trail=o.ball.trail;}
-  o.players.forEach(function(sp){var p=e.players.find(function(q){return q.team===sp.team&&q.slot===sp.slot;});if(!p)return;p.vel=sp.vel;p.state=sp.state;p.stateT=sp.stateT;p.face=sp.face;p.stamina=sp.stamina;p.cool=sp.cool;p.anim=sp.anim;});
+  var key=JSON.stringify([o.score,o.sets,o.phase]);
+  var hard=(prevSnapKey===null)||(prevSnapKey!==key&&(o.phase==="serveWalk"||o.phase==="over"||o.phase==="serveToss"));
+  prevSnapKey=key;
+  if(o.ball){
+    // blend velocity toward host instead of stomping local ball physics
+    ["x","y","z"].forEach(function(ax){e.ball.vel[ax]+=(o.ball.vel[ax]-e.ball.vel[ax])*0.35;});
+    e.ball.rot=o.ball.rot;
+    if(o.ball.effect!==e.ball.effect){e.ball.effect=o.ball.effect;e.ball.effectT=o.ball.effectT;e.ball.effectDir=o.ball.effectDir;}
+    if(hard){e.ball.pos={x:o.ball.pos.x,y:o.ball.pos.y,z:o.ball.pos.z};e.ball.vel={x:o.ball.vel.x,y:o.ball.vel.y,z:o.ball.vel.z};if(o.ball.trail)e.ball.trail=o.ball.trail;}
+  }
+  o.players.forEach(function(sp){var p=e.players.find(function(q){return q.team===sp.team&&q.slot===sp.slot;});if(!p)return;
+    p.stamina=sp.stamina;p.cool=sp.cool;
+    var isRemoteHuman=(sp.team==="home"&&sp.slot===0);
+    if(isRemoteHuman){p.state=sp.state;p.stateT=sp.stateT;p.face=sp.face;p.anim=sp.anim;}
+    if(hard){p.pos={x:sp.pos.x,y:sp.pos.y,z:sp.pos.z};p.vel={x:sp.vel.x,y:sp.vel.y,z:sp.vel.z};p.state=sp.state;p.stateT=sp.stateT;p.face=sp.face;p.anim=sp.anim;}
+  });
 }
 function guestFrame(){
   requestAnimationFrame(guestFrame);
   var now=performance.now(), dt=Math.min(0.05,lastGuestT?(now-lastGuestT)/1000:0.016); lastGuestT=now;
-  if(role!=="guest"||!snap) return;
+  // guest runs its OWN full local simulation (movement, ball, bots) every frame:
+  // never skip sim, so there is no waiting on the host and no loading/freeze.
+  window.__volleySkipSim=false;
+  if(role!=="guest") return;
   var e=window.__volleyEngine&&window.__volleyEngine.current; if(!e) return;
   var playing=((lobby()||{}).phase==="playing");
-  window.__volleySkipSim=playing;
-  // render ~60ms in the past, interpolating between the two surrounding snapshots;
-  // if the newest snapshot is older than that, extrapolate with velocity (max 120ms)
-  var rt=now-60, a=null,b=null;
-  for(var i=0;i<snapBuf.length;i++){if(snapBuf[i].t<=rt)a=snapBuf[i];else{b=snapBuf[i];break;}}
-  if(!a)a=snapBuf[0]; if(!b)b=a;
-  var span=Math.max(1,b.t-a.t), f=a===b?1:Math.max(0,Math.min(1,(rt-a.t)/span));
-  var extra=a===b?Math.min(0.12,Math.max(0,(rt-a.t)/1000)):0;
-  function targetPos(pa,pb,vel){var o={};["x","y","z"].forEach(function(ax){o[ax]=pa[ax]+(pb[ax]-pa[ax])*f+(vel?vel[ax]*extra:0);});return o;}
-  if(snap.ball&&e.ball&&a.o.ball&&b.o.ball){var bt=targetPos(a.o.ball.pos,b.o.ball.pos,b.o.ball.vel);
-    ["x","y","z"].forEach(function(ax){e.ball.pos[ax]=bt[ax];});}
-  b.o.players.forEach(function(sp){
+  if(playing)applyRemoteMovement(e,homePlayer(e),hostKeys);
+  if(!playing||!snap) return;
+  // soft correction toward the host's latest state, extrapolated to "now" (not the past).
+  // Correction speed is capped, so divergence is absorbed smoothly -- never a teleport.
+  var age=Math.min(0.1,Math.max(0,(now-snapAt)/1000));
+  function correct(pos,spPos,spVel,rate,maxSpeed,doY){
+    var tx=spPos.x+spVel.x*age, tz=spPos.z+spVel.z*age;
+    var ex=tx-pos.x, ez=tz-pos.z;
+    var k=1-Math.exp(-dt*rate), sx=ex*k, sz=ez*k;
+    var len=Math.hypot(sx,sz), cap=maxSpeed*dt;
+    if(len>cap&&len>0){sx*=cap/len;sz*=cap/len;}
+    pos.x+=sx; pos.z+=sz;
+    if(doY){var ty=spPos.y+spVel.y*age;pos.y+=(ty-pos.y)*(1-Math.exp(-dt*10));}
+  }
+  if(snap.ball&&e.ball)correct(e.ball.pos,snap.ball.pos,snap.ball.vel,6,8,true);
+  snap.players.forEach(function(sp){
     var p=e.players.find(function(q){return q.team===sp.team&&q.slot===sp.slot;});if(!p)return;
-    var sa=a.o.players.find(function(q){return q.team===sp.team&&q.slot===sp.slot;})||sp;
-    var tp=targetPos(sa.pos,sp.pos,sp.vel);
     var mine=(sp.team===guestSlot.team&&sp.slot===guestSlot.slot);
-    if(mine&&playing){
-      // client prediction: move my player immediately from local keys, then reconcile gently
-      var pn=(p.team==="home"?1:-1),x=0,z=0;
-      if(myKeys.has("w")||myKeys.has("arrowup"))z-=pn;
-      if(myKeys.has("s")||myKeys.has("arrowdown"))z+=pn;
-      if(myKeys.has("d")||myKeys.has("arrowright"))x+=pn;
-      if(myKeys.has("a")||myKeys.has("arrowleft"))x-=pn;
-      var r=Math.hypot(x,z);
-      if(r>0&&p.state!=="dive"&&e.phase!=="serveWalk"&&e.phase!=="over"){
-        var spd=5.65*(myKeys.has("shift")&&p.pos.y<=0.02?1.58:1);
-        p.pos.x+=x/r*spd*dt; p.pos.z+=z/r*spd*dt; p.face=Math.atan2(x,z);
-      }
-      p.pos.x=Math.max(-6,Math.min(6,p.pos.x));
-      p.pos.z=p.team==="home"?Math.max(0.15,Math.min(11,p.pos.z)):Math.max(-11,Math.min(-0.15,p.pos.z));
-      var err=Math.hypot(tp.x-p.pos.x,tp.z-p.pos.z);
-      if(err>1.6){p.pos.x=tp.x;p.pos.z=tp.z;}
-      else{var k=1-Math.exp(-dt*7);p.pos.x+=(tp.x-p.pos.x)*k;p.pos.z+=(tp.z-p.pos.z)*k;}
-      p.pos.y+=(tp.y-p.pos.y)*(1-Math.exp(-dt*22));
-    }else{
-      ["x","y","z"].forEach(function(ax){p.pos[ax]=tp[ax];});
-    }
+    var remoteHuman=(sp.team==="home"&&sp.slot===0);
+    if(mine)correct(p.pos,sp.pos,sp.vel,1.2,1.5,false);        // my movement is local-first
+    else if(remoteHuman)correct(p.pos,sp.pos,sp.vel,8,6,true); // host player: keys drive, snap trims drift
+    else correct(p.pos,sp.pos,sp.vel,4,4,true);                 // bots: local AI + drift trim
   });
 }
 requestAnimationFrame(guestFrame);
@@ -4695,6 +4701,15 @@ window.addEventListener("pointerdown",function(ev){if(role!=="guest"||((lobby()|
   if(ev.button===0)send("action",{action:"down",aim:aim()}); if(ev.button===2)send("action",{action:"right",aim:aim()});},true);
 window.addEventListener("pointerup",function(ev){if(role!=="guest"||((lobby()||{}).phase!=="playing"))return;
   if(ev.button===0)send("action",{action:"up",aim:aim()});},true);
+// host action capture (guest applies these to the host player in its own simulation)
+window.addEventListener("keydown",function(ev){if(role!=="host"||ev.repeat)return;if(ev.target&&/INPUT|TEXTAREA/.test(ev.target.tagName||""))return;if(((lobby()||{}).phase)!=="playing")return;var k=ev.key.toLowerCase();
+  if(k==="e")send("host-action",{action:"e-down",aim:aim()}); if(k===" ")send("host-action",{action:"jump-down",aim:aim()});},true);
+window.addEventListener("keyup",function(ev){if(role!=="host")return;if(((lobby()||{}).phase)!=="playing")return;var k=ev.key.toLowerCase();
+  if(k==="e")send("host-action",{action:"e-up",aim:aim()}); if(k===" ")send("host-action",{action:"jump-up",aim:aim()});},true);
+window.addEventListener("pointerdown",function(ev){if(role!=="host"||((lobby()||{}).phase!=="playing"))return;
+  if(ev.button===0)send("host-action",{action:"down",aim:aim()}); if(ev.button===2)send("host-action",{action:"right",aim:aim()});},true);
+window.addEventListener("pointerup",function(ev){if(role!=="host"||((lobby()||{}).phase!=="playing"))return;
+  if(ev.button===0)send("host-action",{action:"up",aim:aim()});},true);
 // --- periodic sync / lobby polling ---
 function canonicalize(cur){
   if(!cur||cur.phase!=="lobby")return cur;
@@ -4726,7 +4741,7 @@ setInterval(function(){
     if(cur.phase!==lastPhase){lastPhase=cur.phase;
       if(cur.phase==="playing"){["home1","away0","away1"].forEach(function(k){if(k!==guestSlot.team+guestSlot.slot)botSlots[k]=true;});applyLobby("playing");}
       broadcastLobby();}
-    if(cur.phase==="playing"&&guestPresent){var o=makeSnap();if(o)send("snap",{snap:o});}
+    if(cur.phase==="playing"&&guestPresent){var hk=window.__volleyKeys&&window.__volleyKeys.current;send("host-input",{keys:hk?Array.from(hk):[],aim:aim()});var o=makeSnap();if(o)send("snap",{snap:o});}
   }else{
     if(myReady!==myReadySent){myReadySent=myReady;guestReady=myReady;send("ready",{name:myName(),ready:myReady,team:guestSlot.team,slot:guestSlot.slot});}
     if(cur.phase==="playing"&&!hostStarted){applyLobby("lobby");send("start",{});}
@@ -4790,6 +4805,8 @@ window.addEventListener("volley-room-message",function(ev){
       lastPhase=m.phase||"lobby";
       if(!reset&&myReadySent!==null&&myReadySent!==!!m.guestReady)send("ready",{name:myName(),ready:myReadySent,team:guestSlot.team,slot:guestSlot.slot});}
     else if(m.kind==="snap"){applySnap(m.snap);}
+    else if(m.kind==="host-input"){hostKeys=new Set(m.keys||[]);hostAim=m.aim||hostAim;}
+    else if(m.kind==="host-action"){applyRemoteAction(m.action,m.aim||hostAim,homePlayer,hostKeys);}
   }
 });
 (function(){
