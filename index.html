@@ -4479,8 +4479,9 @@ i.render(h,d)}let gc=new Xx,fl=new So(new fe(0,1,0),0);function wu(U,We){let Ke=
     ws=new WebSocket('wss://volleyball-room-server.sigoo132132.workers.dev/room/'+encodeURIComponent(code));
     window.__volleyRoom.ws=ws;window.__volleyRoom.code=code;
     try{var u=new URL(location.href);u.searchParams.set('room',code);history.replaceState(null,'',u);}catch(e){}
-    ws.onopen=function(){setStatus('연결됨','#86efac');};
-    ws.onmessage=function(ev){
+    var sock=ws;
+    ws.onopen=function(){if(ws!==sock)return;setStatus('연결됨','#86efac');};
+    ws.onmessage=function(ev){if(ws!==sock)return;
       try{var m=JSON.parse(ev.data);
         if(m.type==='welcome'){window.__volleyRoom.side=m.side;setStatus('입장 · '+(m.players||1)+'명','#86efac');}
         else if(m.type==='presence'){setStatus('상대 입장','#86efac');}
@@ -4488,8 +4489,8 @@ i.render(h,d)}let gc=new Xx,fl=new So(new fe(0,1,0),0);function wu(U,We){let Ke=
       }catch(e){}
       window.dispatchEvent(new CustomEvent('volley-room-message',{detail:ev.data}));
     };
-    ws.onclose=function(){setStatus('연결 끊김','#fca5a5');};
-    ws.onerror=function(){setStatus('연결 실패','#fca5a5');};
+    ws.onclose=function(){if(ws!==sock)return;setStatus('연결 끊김','#fca5a5');};
+    ws.onerror=function(){if(ws!==sock)return;setStatus('연결 실패','#fca5a5');};
   }
   btn.addEventListener('click',connect);
   input.addEventListener('keydown',function(e){e.stopPropagation();if(e.key==='Enter')connect();});
@@ -4504,7 +4505,7 @@ i.render(h,d)}let gc=new Xx,fl=new So(new fe(0,1,0),0);function wu(U,We){let Ke=
 "use strict";
 var room=window.__volleyRoom; if(!room) return;
 var role=null, hostName="상대", guestName="상대", hostReady=false, guestReady=false, guestPresent=false;
-var guestKeys=new Set(), guestAim={x:0,z:6}, snap=null, lastPhase="lobby", hostStarted=false, myReadySent=null, seq=0, lastSnapSeq=-1;
+var guestKeys=new Set(), guestAim={x:0,z:6}, snap=null, lastPhase="lobby", hostStarted=false, myReadySent=null, seq=0, lastSnapSeq=-1, suppressPreserve=false;
 function lobby(){return window.__volleyLobby&&window.__volleyLobby.get();}
 function myName(){var el=document.querySelector('input[aria-label="내 이름"]');return (el&&el.value.trim())||"나";}
 function send(kind,data){room.send(Object.assign({type:"volley",kind:kind},data||{}));}
@@ -4519,20 +4520,28 @@ function slotsFor(mineTeam){
 function applyLobby(phase){
   if(!window.__volleyLobby||!role) return;
   var cur=lobby()||{};
+  if(!suppressPreserve){var mine0=(cur.slots||[]).find(function(x){return x.mine;});
+    if(mine0){if(role==="host")hostReady=!!mine0.ready;else guestReady=!!mine0.ready;}}
   window.__volleyLobby.set({mode:2,difficulty:cur.difficulty||"normal",phase:phase||cur.phase||"lobby",myKey:"local",slots:slotsFor(role==="host"?"home":"away")});
 }
 function broadcastLobby(){
   if(role!=="host") return;
   var cur=lobby()||{};
+  var mine1=(cur.slots||[]).find(function(x){return x.mine;});
+  if(mine1&&!suppressPreserve)hostReady=!!mine1.ready;
   send("lobby",{hostName:myName(),guestName:guestName,hostReady:hostReady,guestReady:guestReady,phase:cur.phase,difficulty:cur.difficulty});
 }
 function setRole(side,players){
-  if(role) return;
+  var cur0=lobby()||{};
+  var mine0=(cur0.slots||[]).find(function(x){return x.mine;});
+  var keepReady=!!(mine0&&mine0.ready);
   role=(side==="right")?"guest":"host";
-  if(role==="guest"){guestPresent=true;hostStarted=false;}
-  if(players>=2) guestPresent=true;
+  guestPresent=(players>=2)||role==="guest";
+  hostStarted=false; lastPhase="lobby"; myReadySent=null;
+  hostReady=(role==="host")?keepReady:false;
+  guestReady=(role==="guest")?keepReady:false;
   applyLobby("lobby");
-  send("hello",{name:myName(),ready:false});
+  send("hello",{name:myName(),ready:keepReady});
   var st=document.getElementById("room-code-status");
   if(st) st.textContent=(role==="host"?"홈 · 방장":"어웨이")+(guestPresent?" · 2명":" · 대기 중");
 }
@@ -4628,26 +4637,42 @@ setInterval(function(){
     if(cur.phase==="playing")send("input",{keys:Array.from(myKeys),aim:aim()});
   }
 },50);
-setInterval(function(){if(role==="host")broadcastLobby();},2000);
+setInterval(function(){
+  if(role==="host")broadcastLobby();
+  else if(role==="guest"){var cur=lobby()||{};var mine=(cur.slots||[]).find(function(x){return x.mine;});
+    var r=!!(mine&&mine.ready);guestReady=r;myReadySent=r;send("ready",{name:myName(),ready:r});}
+},1000);
 // --- messages ---
 window.addEventListener("volley-room-message",function(ev){
   var m; try{m=JSON.parse(ev.detail);}catch(e){return;}
   if(m.type==="welcome"){setRole(m.side,m.players);return;}
-  if(m.type==="presence"){guestPresent=true;if(role==="host"){applyLobby((lobby()||{}).phase);broadcastLobby();}return;}
-  if(m.type==="leave"){guestPresent=false;guestReady=false;if(role==="host"){applyLobby("lobby");broadcastLobby();}return;}
+  if(m.type==="presence"){guestPresent=true;
+    if(role==="host"){applyLobby((lobby()||{}).phase);broadcastLobby();}
+    else if(role==="guest"){var cur=lobby()||{};var mine=(cur.slots||[]).find(function(x){return x.mine;});
+      send("ready",{name:myName(),ready:!!(mine&&mine.ready)});}
+    return;}
+  if(m.type==="leave"){guestPresent=false;guestReady=false;
+    if(role==="host"){suppressPreserve=true;applyLobby("lobby");suppressPreserve=false;broadcastLobby();}
+    return;}
   if(m.type!=="volley")return;
   if(role==="host"){
     if(m.kind==="hello"||m.kind==="ready"){guestName=m.name||guestName;guestReady=!!m.ready;guestPresent=true;applyLobby((lobby()||{}).phase);broadcastLobby();}
     else if(m.kind==="input"){guestKeys=new Set(m.keys||[]);guestAim=m.aim||guestAim;}
     else if(m.kind==="action"){hostAction(m.action,m.aim);}
     else if(m.kind==="start"){if(hostReady&&guestReady){window.__volleyLobby.api.startMatch({}).then(function(){lastPhase="playing";broadcastLobby();}).catch(function(e){console.error(e);});}}
-    else if(m.kind==="back"){window.__volleyLobby.api.backToLobby({}).then(function(){hostReady=false;guestReady=false;applyLobby("lobby");broadcastLobby();}).catch(function(){});}
+    else if(m.kind==="back"){window.__volleyLobby.api.backToLobby({}).then(function(){hostReady=false;guestReady=false;suppressPreserve=true;applyLobby("lobby");suppressPreserve=false;broadcastLobby();}).catch(function(){});}
   }else if(role==="guest"){
-    if(m.kind==="hello"){hostName=m.name||hostName;}
+    if(m.kind==="hello"){hostName=m.name||hostName;hostReady=!!m.ready;applyLobby((lobby()||{}).phase);}
     else if(m.kind==="lobby"){hostName=m.hostName||hostName;guestName=m.guestName||guestName;hostReady=!!m.hostReady;
-      if(m.ready!==undefined&&false){}
-      guestReady=(myReadySent!==null?myReadySent:!!m.guestReady);
-      hostStarted=(m.phase==="playing");applyLobby(m.phase||"lobby");lastPhase=m.phase||"lobby";}
+      var reset=(lastPhase==="playing"&&(m.phase||"lobby")==="lobby");
+      if(reset){guestReady=false;myReadySent=false;}
+      else guestReady=(myReadySent!==null?myReadySent:!!m.guestReady);
+      hostStarted=(m.phase==="playing");
+      if(reset)suppressPreserve=true;
+      applyLobby(m.phase||"lobby");
+      suppressPreserve=false;
+      lastPhase=m.phase||"lobby";
+      if(!reset&&myReadySent!==null&&myReadySent!==!!m.guestReady)send("ready",{name:myName(),ready:myReadySent});}
     else if(m.kind==="snap"){applySnap(m.snap);}
   }
 });
