@@ -4508,7 +4508,7 @@ i.render(h,d)}let gc=new Xx,fl=new So(new fe(0,1,0),0);function wu(U,We){let Ke=
 var room=window.__volleyRoom; if(!room) return;
 var role=null, hostName="상대", guestName="상대", hostReady=false, guestReady=false, guestPresent=false;
 var guestKeys=new Set(), guestAim={x:0,z:6}, hostKeys=new Set(), hostAim={x:0,z:-6}, snap=null, snapBuf=[], snapAt=0, prevSnapKey=null, lastGuestT=0, lastPhase="lobby", hostStarted=false, myReadySent=null, seq=0, lastSnapSeq=-1, suppressPreserve=false;
-var guestSlot={team:"away",slot:0}, desiredSlotAt=0, botSlots={}, slotSeq=0, onlineMode=2, modeSeq=0;
+var guestSlot={team:"away",slot:0}, desiredSlotAt=0, botSlots={}, botSeq=0, slotSeq=0, onlineMode=2, modeSeq=0;
 var hostLook=null, guestLook=null, myLookJson="";
 function cleanLook(o,keepFace){if(!o||typeof o!=="object")return null;function col(v,d){return (typeof v==="string"&&/^#[0-9a-fA-F]{6}$/.test(v))?v:d;}function num(v,d,lo,hi){v=Math.round(+v);return isFinite(v)?Math.max(lo,Math.min(hi,v)):d;}
 return {hair:col(o.hair,"#2b2118"),jersey:col(o.jersey,"#06b6d4"),skin:col(o.skin,"#ffe0bd"),num:num(o.num,7,1,99),cut:num(o.cut,1,0,5),gear:num(o.gear,4,0,7),eyewear:num(o.eyewear,0,0,3),ears:num(o.ears,0,0,3),wrist:num(o.wrist,1,0,3),shoe:num(o.shoe,0,0,3),face:(keepFace&&typeof o.face==="string")?o.face:null};}
@@ -4534,7 +4534,7 @@ function pruneSlotsForMode(){
   delete botSlots["home0"];delete botSlots[guestSlot.team+guestSlot.slot];
 }
 function fillAllBots(){
-  pruneSlotsForMode();
+  botSeq++;pruneSlotsForMode();
   ["home","away"].forEach(function(team){for(var slot=0;slot<onlineMode;slot++){
     if(team==="home"&&slot===0)continue;
     if(guestSlot.team===team&&guestSlot.slot===slot)continue;
@@ -4582,7 +4582,7 @@ function chooseSlot(team,slot,applyNow){
   if(role!=="guest"||!validGuestSlot(team,slot))return;
   if(((lobby()||{}).phase||"lobby")!=="lobby")return;
   delete botSlots[guestSlot.team+guestSlot.slot];delete botSlots[team+slot];guestSlot={team:team,slot:slot};desiredSlotAt=Date.now();slotSeq++;
-  send("slot",{name:myName(),look:wireLook(),ready:guestReady,team:team,slot:slot,seq:slotSeq});
+  botSeq++;send("slot",{name:myName(),look:wireLook(),ready:guestReady,team:team,slot:slot,seq:slotSeq,bots:botSlots,botSeq:botSeq});
   if(applyNow)applyLobby("lobby");
   updateTeamButtons();
 }
@@ -4599,7 +4599,7 @@ function broadcastLobby(){
   var cur=lobby()||{};
   var mine1=(cur.slots||[]).find(function(x){return x.mine;});
   if(mine1&&!suppressPreserve)hostReady=!!mine1.ready;
-  send("lobby",{hostName:myName(),guestName:guestName,hostLook:wireLook(),guestLook:guestLook,hostReady:hostReady,guestReady:guestReady,guestTeam:guestSlot.team,guestSlot:guestSlot.slot,guestPresent:guestPresent,phase:cur.phase,difficulty:cur.difficulty,bots:botSlots,slotSeq:slotSeq,mode:onlineMode,modeSeq:modeSeq,paused:sharedPaused,pauseSeq:pauseSeq});
+  send("lobby",{hostName:myName(),guestName:guestName,hostLook:wireLook(),guestLook:guestLook,hostReady:hostReady,guestReady:guestReady,guestTeam:guestSlot.team,guestSlot:guestSlot.slot,guestPresent:guestPresent,phase:cur.phase,difficulty:cur.difficulty,bots:botSlots,botSeq:botSeq,slotSeq:slotSeq,mode:onlineMode,modeSeq:modeSeq,paused:sharedPaused,pauseSeq:pauseSeq});
 }
 // --- shared pause / lobby-exit sync ---
 // The bundle owns the pause dialog (dialog.matchMenu + html.gameFrozen) and
@@ -4682,7 +4682,7 @@ function setRole(side,players){
   var mine0=(cur0.slots||[]).find(function(x){return x.mine;});
   var keepReady=!!(mine0&&mine0.ready);
   role=(side==="right")?"guest":"host"; window.__volleyRemoteHuman=(role==="guest");
-  guestSlot={team:"away",slot:0};desiredSlotAt=0;botSlots={};hostLook=null;guestLook=null;myLookJson=lookJson(myLook());
+  guestSlot={team:"away",slot:0};desiredSlotAt=0;botSlots={};botSeq=0;hostLook=null;guestLook=null;myLookJson=lookJson(myLook());
   onlineMode=(role==="host")?cleanMode(cur0.mode||2):2;modeSeq=0;pruneSlotsForMode();
   guestPresent=(players>=2)||role==="guest";
   hostStarted=false; lastPhase="lobby"; myReadySent=null; prevSnapKey=null; snap=null; window.__volleySkipSim=false;
@@ -4948,7 +4948,9 @@ window.addEventListener("volley-room-message",function(ev){
   if(m.kind==="pause"){receivePause(m.paused,m.seq);return;}
   if(m.kind==="exit"){exitToLobbyRemote();return;}
   if(role==="host"){
-    if(m.kind==="hello"||m.kind==="ready"||m.kind==="slot"||m.kind==="name"||m.kind==="look"){guestName=m.name||guestName;if(m.look)guestLook=cleanLook(m.look);if(m.kind!=="look")guestReady=!!m.ready;guestPresent=true;
+    if(m.kind==="bots"){guestPresent=true;if(m.botSeq==null||m.botSeq>=botSeq){botSeq=m.botSeq||botSeq;botSlots=cleanBots(m.bots);pruneSlotsForMode();}applyLobby((lobby()||{}).phase);broadcastLobby();}
+    else if(m.kind==="hello"||m.kind==="ready"||m.kind==="slot"||m.kind==="name"||m.kind==="look"){guestName=m.name||guestName;if(m.look)guestLook=cleanLook(m.look);if(m.kind!=="look")guestReady=!!m.ready;guestPresent=true;
+      if(m.bots&&(m.botSeq==null||m.botSeq>=botSeq)){botSeq=m.botSeq||botSeq;botSlots=cleanBots(m.bots);}
       if(m.paused!==undefined&&((lobby()||{}).phase)==="playing")receivePause(m.paused,m.pauseSeq);
       if((m.kind==="slot"||m.kind==="hello")&&((lobby()||{}).phase||"lobby")==="lobby"&&validGuestSlot(m.team,m.slot)&&(m.seq==null||m.seq>=slotSeq)){
         if(m.seq!=null)slotSeq=m.seq;
@@ -4962,7 +4964,7 @@ window.addEventListener("volley-room-message",function(ev){
     if(m.kind==="hello"||m.kind==="name"||m.kind==="look"){hostName=m.name||hostName;if(m.look)hostLook=cleanLook(m.look);if(m.kind==="hello"){hostReady=!!m.ready;if(m.mode!=null&&(m.modeSeq==null||m.modeSeq>=modeSeq)){modeSeq=m.modeSeq||0;setOnlineMode(m.mode,false);}}applyLobby((lobby()||{}).phase);syncEngineLooks();}
     else if(m.kind==="lobby"){hostName=m.hostName||hostName;guestName=m.guestName||guestName;hostReady=!!m.hostReady;if(m.hostLook)hostLook=cleanLook(m.hostLook);
       if(m.mode!=null&&(m.modeSeq==null||m.modeSeq>=modeSeq)){modeSeq=m.modeSeq||0;setOnlineMode(m.mode,false);}
-      if(m.bots)botSlots=cleanBots(m.bots);pruneSlotsForMode();
+      if(m.bots){if(m.botSeq==null||m.botSeq>=botSeq){botSeq=m.botSeq||botSeq;botSlots=cleanBots(m.bots);}else{send("bots",{bots:botSlots,botSeq:botSeq});}}pruneSlotsForMode();
       if(validGuestSlot(m.guestTeam,m.guestSlot)){
         var incoming={team:m.guestTeam,slot:m.guestSlot};
         if(m.slotSeq!=null&&m.slotSeq<slotSeq){
@@ -5036,12 +5038,17 @@ window.addEventListener("click",function(ev){
   ev.preventDefault();ev.stopPropagation();if(ev.stopImmediatePropagation)ev.stopImmediatePropagation();
   var team=mm[1]==="홈"?"home":"away", slot=parseInt(mm[2],10)-1, kind=mm[3], key=team+slot;
   if(role==="guest"){
-    if(kind==="사람으로 앉기"&&validGuestSlot(team,slot))chooseSlot(team,slot,true);
-    return; /* bots/empty are host-only */
+    if(kind==="사람으로 앉기"&&validGuestSlot(team,slot)){chooseSlot(team,slot,true);return;}
+    if(team==="home"&&slot===0)return;
+    if(guestSlot.team===team&&guestSlot.slot===slot)return; /* cannot replace self */
+    if(kind==="봇으로 설정")botSlots[key]=true;else delete botSlots[key];
+    botSeq++;applyLobby("lobby");send("bots",{bots:botSlots,botSeq:botSeq});
+    return;
   }
   /* host */
   if(team==="home"&&slot===0)return;
   if(guestPresent&&guestSlot.team===team&&guestSlot.slot===slot)return; /* cannot evict guest */
+  botSeq++;
   if(kind==="봇으로 설정")botSlots[key]=true;
   else{
     delete botSlots[key]; /* 빈자리 stays empty; 사람 reserves the empty seat */
@@ -5050,7 +5057,7 @@ window.addEventListener("click",function(ev){
   }
   applyLobby("lobby");broadcastLobby();
 },true);
-window.__volleyOnline={get hostLook(){return hostLook;},get guestLook(){return guestLook;},get role(){return role;},get mode(){return onlineMode;},get guestSlot(){return {team:guestSlot.team,slot:guestSlot.slot};},get botSlots(){return Object.assign({},botSlots);},chooseSlot:chooseSlot,setMode:function(n){if(role==="host"){setOnlineMode(n,true);applyLobby("lobby");broadcastLobby();}}};
+window.__volleyOnline={get hostLook(){return hostLook;},get guestLook(){return guestLook;},get role(){return role;},get mode(){return onlineMode;},get guestSlot(){return {team:guestSlot.team,slot:guestSlot.slot};},get botSlots(){return Object.assign({},botSlots);},get botSeq(){return botSeq;},chooseSlot:chooseSlot,setMode:function(n){if(role==="host"){setOnlineMode(n,true);applyLobby("lobby");broadcastLobby();}}};
 })();
 </script>
 </body>
